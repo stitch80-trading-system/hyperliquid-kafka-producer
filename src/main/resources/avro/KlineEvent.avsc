@@ -1,0 +1,24 @@
+{
+  "namespace": "com.stitch80.producer.avro",
+  "type": "record",
+  "name": "KlineEvent",
+  "doc": "Hyperliquid kline/candlestick event from WebSocket candle subscription",
+  "fields": [
+    {"name": "symbol", "type": "string", "doc": "Coin identifier (e.g. BTC, xyz:GOLD)"},
+    {"name": "eventTime", "type": "long", "doc": "When the event was received (ms since epoch)"},
+    {"name": "interval", "type": "string", "doc": "Kline interval (e.g. 1h, 4h, 1d)"},
+    {"name": "openTime", "type": "long", "doc": "Kline open time (ms since epoch)"},
+    {"name": "closeTime", "type": "long", "doc": "Kline close time (ms since epoch)"},
+    {"name": "open", "type": "string", "doc": "Open price"},
+    {"name": "high", "type": "string", "doc": "High price"},
+    {"name": "low", "type": "string", "doc": "Low price"},
+    {"name": "close", "type": "string", "doc": "Close price"},
+    {"name": "baseVolume", "type": "string", "doc": "Trading volume"},
+    {"name": "quoteVolume", "type": "string", "doc": "Not provided by Hyperliquid", "default": "0"},
+    {"name": "numberOfTrades", "type": "long", "doc": "Number of trades in this kline"},
+    {"name": "isClosed", "type": "boolean", "doc": "Whether this kline is closed (final)"},
+    {"name": "takerBuyBaseVolume", "type": "string", "doc": "Not provided by Hyperliquid", "default": "0"},
+    {"name": "takerBuyQuoteVolume", "type": "string", "doc": "Not provided by Hyperliquid", "default": "0"},
+    {"name": "ingestionTime", "type": "long", "doc": "When our producer received this event (ms since epoch)"}
+  ]
+}
