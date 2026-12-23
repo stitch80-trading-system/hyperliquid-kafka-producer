@@ -25,6 +25,12 @@ dependencies {
     implementation(libs.coroutines.core)
     implementation(libs.micrometer.core)
     implementation(libs.micrometer.prometheus)
+
+    testImplementation(libs.junit.api)
+    testImplementation(libs.mockk)
+    testImplementation(libs.okhttp.mockwebserver)
+    testRuntimeOnly(libs.junit.engine)
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 kotlin {
@@ -41,6 +47,10 @@ application {
         "-Xmx256m",
         "-XX:MaxMetaspaceSize=192m"
     )
+}
+
+tasks.withType<Test> {
+    useJUnitPlatform()
 }
 
 avro {

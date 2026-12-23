@@ -27,5 +27,5 @@ jobs:
             17
             21
           cache: gradle
-      # The repository has no tests; this compiles and packages the application.
+      # Compiles, runs the tests and packages the application.
       - run: ./gradlew build -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64
