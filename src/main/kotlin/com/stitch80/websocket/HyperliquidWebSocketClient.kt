@@ -17,7 +17,8 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Connects to Hyperliquid WebSocket, subscribes to candle channels for configured
- * coins and intervals, and publishes each closed candle to Kafka.
+ * coins and intervals, and publishes every candle update to Kafka with isClosed = false
+ * (the processing core detects the close).
  *
  * Hyperliquid WebSocket protocol:
  *   1. Connect to wss://api.hyperliquid.xyz/ws

@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      # Gradle runs on JDK 21; the build's Kotlin toolchain is 17 (the last
+      # version listed becomes JAVA_HOME).
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+          cache: gradle
+      # The repository has no tests; this compiles and packages the application.
+      - run: ./gradlew build -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64
