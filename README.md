@@ -63,7 +63,7 @@ be created or warmup gives up, the process logs the error and exits with status 
   after a candle's end waits for the margin to pass.
 - **Closed candles.** Hyperliquid does not mark a candle as closed. Live and backfilled
   records are sent with `isClosed = false`, and the processing core treats a candle as closed
-  when an update with a new open time arrives. Warmup records are sent with `isClosed = true`.
+  when an update with a later open time arrives. Warmup records are sent with `isClosed = true`.
 - **Topics.** `raw.hyperliquid.klines.<coin>.<interval>`, lowercased, with `:` replaced by
   `_` (`raw.hyperliquid.klines.xyz_gold.1h`). Created with 3 partitions, replication factor 1
   and 7 days of retention; existing topics are not altered.
@@ -127,12 +127,13 @@ Metrics at `http://localhost:8087/metrics` include `hyperliquid_producer_kafka_r
 
 ## Known limitations
 
-- The published position is kept in memory only. A processing core that already has state
-  skips warmup records for series it has seen, so after a restart it misses the candles that
-  closed while the producer was stopped. Worse than that gap: the candle that was in progress
-  at shutdown is still buffered there, and is processed with its partial values once a later
-  candle arrives, which corrupts its indicators. Fixing this needs a change in the processing
-  core as well.
+- The published position is kept in memory only, so after a restart the candles that closed
+  while the producer was stopped come from warmup alone. A processing core with state processes
+  the warmup candles newer than its last processed one, so catch-up reaches only as far back as
+  `warmup.start-offset`; a longer outage leaves a gap, which the core logs as a warning. With
+  `warmup.enabled = false` those candles are not published, and the candle that was in progress at
+  shutdown can still be buffered in the core and be closed with its partial values by the next
+  candle.
 - A Kafka send that fails asynchronously is logged and counted, but the record is not sent
   again.
 

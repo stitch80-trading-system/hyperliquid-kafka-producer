@@ -30,7 +30,7 @@ private val logger = KotlinLogging.logger {}
  *
  * Records are published to the same `raw.hyperliquid.klines.<coin>.<interval>`
  * topics used by the WebSocket flow. The processing-core's signal age guard
- * (maxSignalAgeMs) ensures these historical records don't generate live signals.
+ * (maxSignalAgeMs) keeps signals of candles older than that limit from being forwarded.
  *
  * Warmup runs synchronously — it completes and flushes before the WebSocket connects,
  * guaranteeing chronological order within each topic partition. It records what it has
@@ -63,11 +63,11 @@ class WarmupService(
                 "range: ${Instant.ofEpochMilli(startTime)} to ${Instant.ofEpochMilli(endTime)}"
         }
 
-        // Every series is fetched before the first one is published. A processing core with
-        // state for a series skips its warmup, so publishing some series and then failing
-        // would cost those the candles closed until the restart. Held in memory: with the
-        // defaults about 15,500 candles (10 coins, 50 days of 1h, 4h and 1d); it grows with
-        // the number of coins, the range and shorter intervals.
+        // Every series is fetched before the first one is published, so a warmup that fails
+        // publishes nothing. A processing core with state for a series drops only the warmup
+        // candles it has already processed and processes the newer ones. Held in memory: with
+        // the defaults about 15,500 candles (10 coins, 50 days of 1h, 4h and 1d); it grows
+        // with the number of coins, the range and shorter intervals.
         val fetched = coins.flatMap { coin ->
             intervals.map { interval -> fetch(coin, interval, startTime) }
         }

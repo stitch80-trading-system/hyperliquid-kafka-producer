@@ -37,9 +37,10 @@ private const val MAX_INCOMPLETE_RESPONSES = 5
  * nothing overtakes the older candles. The backfill runs on its own thread because blocking
  * the WebSocket reader would make the ping timeout drop the connection.
  *
- * Backfilled candles are sent with isClosed = false, like live updates. The processing core
- * keeps the last live update buffered until a later open time arrives; an isClosed = true
- * record would bypass that buffer and the buffered candle would be processed a second time.
+ * Backfilled candles are sent with isClosed = false, like live updates. The stream carries no
+ * closed flag, so the processing core closes a candle when an update for a later one arrives,
+ * and one style per series keeps final values on that same path. The core also drops stale and
+ * duplicate records, a safety net this publisher does not rely on.
  */
 class CandleStreamPublisher(
     private val hlConfig: HyperliquidConfig,

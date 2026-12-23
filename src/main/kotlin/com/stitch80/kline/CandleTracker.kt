@@ -2,7 +2,8 @@ package com.stitch80.kline
 
 /**
  * Publication position of every coin and interval, shared by warmup, gap backfill and the
- * live stream. The processing core does not deduplicate, so every record goes through here.
+ * live stream. Every record goes through here, so each closed candle is published once and in
+ * order within a run of the process. The processing core additionally drops stale records.
  *
  * A candle counts as published closed once its final values have been sent: by warmup or
  * backfill, or, for a streamed candle, when an update with a later open time follows it.
