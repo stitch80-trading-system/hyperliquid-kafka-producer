@@ -1,5 +1,6 @@
 package com.stitch80.config
 
+import com.stitch80.kline.SUPPORTED_INTERVALS
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
 
@@ -49,6 +50,8 @@ data class WarmupConfig(
     val infoPath: String,
     val maxCandlesPerRequest: Int,
     val requestDelayMs: Long,
+    val maxAttempts: Int = 5,
+    val closeMarginMs: Long = 2000,
 )
 
 data class AppConfig(
@@ -63,15 +66,19 @@ data class AppConfig(
         }
 
     companion object {
-        fun load(): AppConfig {
-            val config: Config = ConfigFactory.load()
+        fun load(config: Config = ConfigFactory.load()): AppConfig {
             val app = config.getConfig("app")
 
             val hl = app.getConfig("hyperliquid").let { h ->
                 HyperliquidConfig(
                     wsUrl = h.getString("ws-url"),
                     coins = h.getStringList("coins"),
-                    klineIntervals = h.getStringList("kline-intervals"),
+                    klineIntervals = h.getStringList("kline-intervals").onEach { interval ->
+                        require(interval in SUPPORTED_INTERVALS) {
+                            "Unsupported kline interval '$interval' in app.hyperliquid.kline-intervals. " +
+                                "Supported: ${SUPPORTED_INTERVALS.joinToString()}"
+                        }
+                    },
                     reconnectDelayMs = h.getLong("reconnect-delay-ms"),
                     maxReconnectDelayMs = h.getLong("max-reconnect-delay-ms"),
                     reconnectBackoffMultiplier = h.getDouble("reconnect-backoff-multiplier"),
@@ -115,6 +122,8 @@ data class AppConfig(
                     infoPath = w.getString("info-path"),
                     maxCandlesPerRequest = w.getInt("max-candles-per-request"),
                     requestDelayMs = w.getLong("request-delay-ms"),
+                    maxAttempts = w.getInt("max-attempts"),
+                    closeMarginMs = w.getLong("close-margin-ms"),
                 )
             }
 

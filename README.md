@@ -19,14 +19,14 @@ Part of a multi-repository system; the architecture and reports are in the [docs
 
 A standalone Kotlin application (no web framework). On start it loads recent candles over
 REST so that downstream indicators are not cold, then subscribes to the Hyperliquid candle
-WebSocket and publishes every update to Kafka as Avro. The default configuration covers
+WebSocket and publishes the updates to Kafka as Avro. The default configuration covers
 BTC, ETH, SOL and seven HIP-3 assets on 1h, 4h and 1d.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    R[Hyperliquid REST /info] -- "warmup: candleSnapshot" --> A[Producer]
+    R[Hyperliquid REST /info] -- "warmup and gap backfill: candleSnapshot" --> A[Producer]
     W[Hyperliquid WebSocket] -- "candle updates" --> A
     A -- "Avro" --> K[(Kafka)]
     A -. schema .-> SR[Schema Registry]
@@ -35,16 +35,35 @@ flowchart LR
 ```
 
 Startup order: load config, start the metrics server, create missing topics, run the warmup
-and flush, then connect the WebSocket.
+and flush, then connect the WebSocket. If any of these steps fails, for example a topic cannot
+be created or warmup gives up, the process logs the error and exits with status 1.
 
 - **Warmup.** `POST https://api.hyperliquid.xyz/info` with `type: candleSnapshot`, 50 days
   back by default, one coin and interval at a time, 1100 ms between pages (20 weight per call
-  out of 1200 per minute). The next page starts after the last candle's close time.
+  out of 1200 per minute). The range is walked in windows of 500 candles that advance by time,
+  so an empty or short response does not end it. Only candles that have already closed are
+  published, once each and oldest first. A series with fewer candles than the time range
+  implies is reported in a WARN line. A request that fails with an IO error, 429 or 5xx is tried
+  up to 5 times, waiting 1, 2, 4 and 8 s; other errors fail at once. All
+  series are fetched before any is published, so a warmup that fails publishes nothing.
 - **Streaming.** `wss://api.hyperliquid.xyz/ws`, one `candle` subscription per coin and
   interval on a single connection. Reconnects with exponential backoff from 1 s to 30 s.
-- **Closed candles.** Hyperliquid does not mark a candle as closed. Live records are sent
-  with `isClosed = false`, and the processing core treats a candle as closed when an update
-  with a new open time arrives.
+- **Gap backfill.** Candles that closed without their final values being published are
+  fetched over REST after every connect, and whenever a live update is for a later candle than
+  the next one expected. They are published before the live updates of that coin and interval,
+  which are held back meanwhile. For a skipped candle found on the stream, one response is
+  accepted even if candles are missing, with a WARN. A failed request is logged at ERROR and retried
+  with the same backoff until it succeeds. A response with candles still missing is retried
+  too; after five such responses the gap is accepted with a WARN. An update for a candle that
+  is already published as closed is dropped. Backfill uses `warmup.rest-base-url` and
+  `warmup.request-delay-ms` and `warmup.close-margin-ms`, also when warmup is disabled.
+- **Closing time.** Warmup and backfill treat a candle as closed once its close time is more
+  than `warmup.close-margin-ms` in the past by the local clock. In a backfill, a newer candle
+  on the stream also proves the older ones closed. A backfill that starts within the margin
+  after a candle's end waits for the margin to pass.
+- **Closed candles.** Hyperliquid does not mark a candle as closed. Live and backfilled
+  records are sent with `isClosed = false`, and the processing core treats a candle as closed
+  when an update with a later open time arrives. Warmup records are sent with `isClosed = true`.
 - **Topics.** `raw.hyperliquid.klines.<coin>.<interval>`, lowercased, with `:` replaced by
   `_` (`raw.hyperliquid.klines.xyz_gold.1h`). Created with 3 partitions, replication factor 1
   and 7 days of retention; existing topics are not altered.
@@ -71,8 +90,13 @@ and flush, then connect the WebSocket.
 | `warmup.start-offset` | `50d` (or an ISO timestamp) | `WARMUP_START_OFFSET` |
 | `warmup.rest-base-url` | `https://api.hyperliquid.xyz` | `HYPERLIQUID_REST_BASE_URL` |
 | `warmup.request-delay-ms` | `1100` | `WARMUP_REQUEST_DELAY_MS` |
+| `warmup.max-attempts` | `5` | `WARMUP_MAX_ATTEMPTS` |
+| `warmup.close-margin-ms` | `2000` | `WARMUP_CLOSE_MARGIN_MS` |
 | `metrics.enabled` | `true` | `METRICS_ENABLED` |
 | `metrics.port` | `8087` | `METRICS_PORT` |
+
+Supported kline intervals are `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `8h`, `12h`,
+`1d`, `3d` and `1w`. Any other value, including `1M`, stops startup.
 
 `application.conf` also references `HYPERLIQUID_COINS` and `HYPERLIQUID_KLINE_INTERVALS`, but
 setting either one stops startup with a `WrongType` error: the value arrives as a string, and
@@ -95,7 +119,7 @@ the Compose stack of the [devops repository](https://github.com/stitch80-trading
 ./gradlew run     # start the producer; Ctrl+C flushes and stops
 ```
 
-The repository has no automated tests; CI only checks that it builds.
+`./gradlew build` also runs the tests, which need no network or Kafka; CI runs the same.
 
 Metrics at `http://localhost:8087/metrics` include `hyperliquid_producer_kafka_records_sent_total`,
 `..._records_failed_total`, `..._websocket_messages_processed_total`,
@@ -103,16 +127,15 @@ Metrics at `http://localhost:8087/metrics` include `hyperliquid_producer_kafka_r
 
 ## Known limitations
 
-- Warmup stops at the first empty or short page. The
-  [historical loader](https://github.com/stitch80-trading-system/hyperliquid-historical-data-loader)
-  found that the API can return such pages before the end of the data, so warmup can be
-  incomplete without an error. The effect on warmup was found by code reading, not reproduced.
-- The warmup also publishes the still-open candle, marked as closed. The processing core would
-  process it at once and again when the live stream closes it, counting it twice in indicator
-  state. Found by code reading, not reproduced.
-- Candles that close while the WebSocket is disconnected are not backfilled on reconnect.
-- A failure to create a topic is logged and startup continues, so records for that topic would
-  then fail to send. Found by code reading, not reproduced.
+- The published position is kept in memory only, so after a restart the candles that closed
+  while the producer was stopped come from warmup alone. A processing core with state processes
+  the warmup candles newer than its last processed one, so catch-up reaches only as far back as
+  `warmup.start-offset`; a longer outage leaves a gap, which the core logs as a warning. With
+  `warmup.enabled = false` those candles are not published, and the candle that was in progress at
+  shutdown can still be buffered in the core and be closed with its partial values by the next
+  candle.
+- A Kafka send that fails asynchronously is logged and counted, but the record is not sent
+  again.
 
 ## License
 

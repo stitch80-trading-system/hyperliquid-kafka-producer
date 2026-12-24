@@ -4,11 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.stitch80.config.HyperliquidConfig
-import com.stitch80.config.KafkaConfig
-import com.stitch80.kafka.KafkaAvroProducer
 import com.stitch80.metrics.AppMetrics
 import com.stitch80.model.HyperliquidCandle
-import com.stitch80.serialization.KlineAvroMapper
 import mu.KotlinLogging
 import okhttp3.*
 import java.util.concurrent.TimeUnit
@@ -17,8 +14,8 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Connects to Hyperliquid WebSocket, subscribes to candle channels for configured
- * coins and intervals, and publishes every candle update to Kafka with isClosed = false
- * (the processing core detects the close).
+ * coins and intervals, and hands every candle update to [CandleStreamPublisher], which sends
+ * it to Kafka with isClosed = false (the processing core detects the close).
  *
  * Hyperliquid WebSocket protocol:
  *   1. Connect to wss://api.hyperliquid.xyz/ws
@@ -29,15 +26,13 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * Handles:
  * - Per-coin, per-interval subscriptions (one WebSocket connection for all)
- * - Automatic reconnection with exponential backoff
+ * - Automatic reconnection with exponential backoff, followed by a REST backfill of the gap
  * - Error isolation (bad messages don't kill the stream)
  * - Graceful shutdown
  */
 class HyperliquidWebSocketClient(
     private val hlConfig: HyperliquidConfig,
-    private val kafkaConfig: KafkaConfig,
-    private val kafkaProducer: KafkaAvroProducer,
-    private val klineAvroMapper: KlineAvroMapper,
+    private val publisher: CandleStreamPublisher,
     private val metrics: AppMetrics,
 ) : AutoCloseable {
 
@@ -78,6 +73,7 @@ class HyperliquidWebSocketClient(
                         "${hlConfig.klineIntervals.size} intervals"
                 }
                 currentReconnectDelay = hlConfig.reconnectDelayMs
+                publisher.onConnected(hlConfig.coins, hlConfig.klineIntervals)
                 subscribeAll(webSocket)
             }
 
@@ -154,10 +150,7 @@ class HyperliquidWebSocketClient(
                 return
             }
 
-            // Publish to Kafka
-            val topic = kafkaConfig.klineTopic(candle.s, candle.i)
-            val avroRecord = klineAvroMapper.toGenericRecord(candle, ingestionTime)
-            kafkaProducer.send(topic, candle.s.uppercase(), avroRecord)
+            publisher.publish(candle, ingestionTime)
 
             val count = messageCount.incrementAndGet()
             metrics.wsMessagesProcessed.increment()
@@ -191,6 +184,7 @@ class HyperliquidWebSocketClient(
         logger.info { "Shutting down WebSocket client..." }
         isRunning.set(false)
         webSocket?.close(1000, "Client shutting down")
+        publisher.close()
         httpClient.dispatcher.executorService.shutdown()
         logger.info { "WebSocket client shut down. Total messages processed: ${messageCount.get()}" }
     }
