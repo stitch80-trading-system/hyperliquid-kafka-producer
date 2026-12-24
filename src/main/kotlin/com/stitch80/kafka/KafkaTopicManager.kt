@@ -3,23 +3,29 @@ package com.stitch80.kafka
 import com.stitch80.config.KafkaConfig
 import com.stitch80.config.TopicConfig
 import mu.KotlinLogging
+import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClient
 import org.apache.kafka.clients.admin.AdminClientConfig
 import org.apache.kafka.clients.admin.NewTopic
+import org.apache.kafka.common.errors.TopicExistsException
 import java.util.*
+import java.util.concurrent.ExecutionException
 import org.apache.kafka.common.config.TopicConfig as KafkaTopicConfig
 
-class KafkaTopicManager(private val config: KafkaConfig) {
+class KafkaTopicManager(
+    private val config: KafkaConfig,
+    private val adminFactory: (Properties) -> Admin = AdminClient::create,
+) {
 
     companion object {
         private val logger = KotlinLogging.logger {}
     }
 
-    private fun buildAdminClient(): AdminClient {
+    private fun buildAdminClient(): Admin {
         val props = Properties().apply {
             put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, config.bootstrapServers)
         }
-        return AdminClient.create(props)
+        return adminFactory(props)
     }
 
     fun ensureTopicsExist(requiredTopics: List<String>) {
@@ -44,8 +50,12 @@ class KafkaTopicManager(private val config: KafkaConfig) {
                     results.values()[topicName]?.get()
                     logger.info { "Created topic '$topicName'" }
                     successCount++
-                } catch (e: Exception) {
-                    logger.error(e) { "Failed to create topic '$topicName'" }
+                } catch (e: ExecutionException) {
+                    // Another instance can create the topic between the listing and this call
+                    if (e.cause !is TopicExistsException) {
+                        throw IllegalStateException("Failed to create topic '$topicName': ${e.cause?.message}", e)
+                    }
+                    logger.info { "Topic '$topicName' already exists" }
                 }
             }
             logger.info { "Topic provisioning complete — created $successCount topic(s)" }
